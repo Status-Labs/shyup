@@ -15,7 +15,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -51,29 +50,29 @@ type app struct {
 	url   string
 	token string
 	env   []string
-	log   *syncBuffer
+	log   logFile
 }
 
-type syncBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
+// logFile is the server's stderr. The server writes to the file itself, so a line logged before a
+// response is there by the time the response arrives.
+type logFile struct{ *os.File }
 
-func (s *syncBuffer) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.Write(p)
-}
-
-func (s *syncBuffer) String() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.String()
+func (f logFile) String() string {
+	raw, err := os.ReadFile(f.Name())
+	if err != nil {
+		return err.Error()
+	}
+	return string(raw)
 }
 
 func start(t *testing.T, extraEnv ...string) *app {
 	t.Helper()
-	a := &app{t: t, log: &syncBuffer{}}
+	file, err := os.Create(filepath.Join(t.TempDir(), "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { file.Close() })
+	a := &app{t: t, log: logFile{file}}
 	// Never let a developer's real settings leak into tests.
 	for _, pair := range os.Environ() {
 		if !strings.HasPrefix(pair, "SHYUP_") && !strings.HasPrefix(pair, "DATABASE_URL=") {
@@ -92,7 +91,7 @@ func start(t *testing.T, extraEnv ...string) *app {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd.Stderr = a.log
+	cmd.Stderr = a.log.File
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
