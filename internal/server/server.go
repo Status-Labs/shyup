@@ -67,16 +67,16 @@ func limitBody(next http.Handler) http.Handler {
 	})
 }
 
-// authenticate returns who the request's bearer token acts as.
-func (s *server) authenticate(r *http.Request) (string, error) {
+// authenticate returns the workspace and who the request's bearer token acts as.
+func (s *server) authenticate(r *http.Request) (*store.Workspace, string, error) {
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if token = strings.TrimSpace(token); ok && token != "" {
-		actor, err := s.store.Authenticate(r.Context(), token)
-		if err != nil || actor != "" {
-			return actor, err
+		workspace, actor, err := s.store.Authenticate(r.Context(), token)
+		if err != nil || workspace != nil {
+			return workspace, actor, err
 		}
 	}
-	return "", &httpError{http.StatusUnauthorized, "Missing or invalid token. Send Authorization: Bearer <token>."}
+	return nil, "", &httpError{http.StatusUnauthorized, "Missing or invalid token. Send Authorization: Bearer <token>."}
 }
 
 func (s *server) mcp(w http.ResponseWriter, r *http.Request) {
@@ -85,7 +85,7 @@ func (s *server) mcp(w http.ResponseWriter, r *http.Request) {
 		sendError(w, r, &httpError{http.StatusMethodNotAllowed, "Use POST for MCP"})
 		return
 	}
-	actor, err := s.authenticate(r)
+	workspace, actor, err := s.authenticate(r)
 	if err != nil {
 		sendError(w, r, err)
 		return
@@ -95,7 +95,7 @@ func (s *server) mcp(w http.ResponseWriter, r *http.Request) {
 		sendError(w, r, err)
 		return
 	}
-	response, err := mcp.Handle(r.Context(), s.store, s.Version, actor, message)
+	response, err := mcp.Handle(r.Context(), workspace, s.Version, actor, message)
 	if err != nil {
 		sendError(w, r, err)
 		return

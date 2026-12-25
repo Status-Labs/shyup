@@ -47,11 +47,12 @@ func TestMain(m *testing.M) {
 }
 
 type app struct {
-	t     *testing.T
-	url   string
-	token string
-	env   []string
-	log   *syncBuffer
+	t        *testing.T
+	url      string
+	token    string
+	database string
+	env      []string
+	log      *syncBuffer
 }
 
 type syncBuffer struct {
@@ -73,14 +74,19 @@ func (s *syncBuffer) String() string {
 
 func start(t *testing.T, extraEnv ...string) *app {
 	t.Helper()
-	a := &app{t: t, log: &syncBuffer{}}
+	return startOn(t, newDatabase(t), extraEnv...)
+}
+
+func startOn(t *testing.T, database string, extraEnv ...string) *app {
+	t.Helper()
+	a := &app{t: t, database: database, log: &syncBuffer{}}
 	// Never let a developer's real settings leak into tests.
 	for _, pair := range os.Environ() {
 		if !strings.HasPrefix(pair, "SHYUP_") && !strings.HasPrefix(pair, "DATABASE_URL=") {
 			a.env = append(a.env, pair)
 		}
 	}
-	a.env = append(a.env, "DATABASE_URL="+newDatabase(t), "PORT=0", "HOST=127.0.0.1",
+	a.env = append(a.env, "DATABASE_URL="+database, "PORT=0", "HOST=127.0.0.1",
 		"GORACE=atexit_sleep_ms=0") // race builds otherwise wait a second before exiting
 	a.env = append(a.env, extraEnv...)
 	lines := strings.Split(strings.TrimSpace(a.run("token", "create", "tester")), "\n")

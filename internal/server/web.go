@@ -45,7 +45,7 @@ type page struct {
 	Title    string
 	Projects []store.Project // links in the header
 	Current  string          // key of the project being shown
-	Actor    string
+	Session  *store.Session  // nil when signed out
 	Error    string
 	Data     any
 }
@@ -67,18 +67,18 @@ func (s *server) webRoutes(mux *http.ServeMux) {
 			fn(w, r)
 		})
 	}
-	signedIn := func(pattern string, fn func(w http.ResponseWriter, r *http.Request, actor string) error) {
+	signedIn := func(pattern string, fn func(w http.ResponseWriter, r *http.Request, session *store.Session) error) {
 		handle(pattern, func(w http.ResponseWriter, r *http.Request) {
-			actor, err := s.sessionUser(r)
+			session, err := s.session(r)
 			if err != nil {
 				sendError(w, r, err)
 				return
 			}
-			if actor == "" {
+			if session == nil {
 				redirect(w, r, "/login")
 				return
 			}
-			if err := fn(w, r, actor); err != nil {
+			if err := fn(w, r, session); err != nil {
 				sendError(w, r, err)
 			}
 		})
@@ -95,11 +95,12 @@ func (s *server) webRoutes(mux *http.ServeMux) {
 
 	signedIn("GET /{$}", s.board)
 	signedIn("POST /new", s.newTask)
-	signedIn("GET /t/{ref}", func(w http.ResponseWriter, r *http.Request, actor string) error {
-		return s.taskPage(w, r, actor, nil)
+	signedIn("POST /workspace", s.switchWorkspace)
+	signedIn("GET /t/{ref}", func(w http.ResponseWriter, r *http.Request, session *store.Session) error {
+		return s.taskPage(w, r, session, nil)
 	})
 	signedIn("POST /t/{ref}", s.updateTask)
-	signedIn("/", func(w http.ResponseWriter, r *http.Request, _ string) error {
+	signedIn("/", func(w http.ResponseWriter, r *http.Request, _ *store.Session) error {
 		render(w, 404, "notfound", page{Title: "Not found", Data: "Nothing at " + r.URL.Path})
 		return nil
 	})
@@ -168,23 +169,23 @@ func (s *server) cookie(r *http.Request, value string, maxAge int) *http.Cookie 
 	}
 }
 
-func (s *server) sessionUser(r *http.Request) (string, error) {
+func (s *server) session(r *http.Request) (*store.Session, error) {
 	cookie, err := r.Cookie(cookieName)
 	if err != nil {
-		return "", nil
+		return nil, nil
 	}
-	return s.store.SessionUser(r.Context(), cookie.Value)
+	return s.store.Session(r.Context(), cookie.Value)
 }
 
 // ---- the board ----
 
-func (s *server) board(w http.ResponseWriter, r *http.Request, actor string) error {
-	projects, err := s.store.ListProjects(r.Context())
+func (s *server) board(w http.ResponseWriter, r *http.Request, session *store.Session) error {
+	projects, err := session.Workspace.ListProjects(r.Context())
 	if err != nil {
 		return err
 	}
 	if len(projects) == 0 {
-		render(w, 200, "board", page{Title: "No projects", Actor: actor})
+		render(w, 200, "board", page{Title: "No projects", Session: session})
 		return nil
 	}
 	project := projects[0]
@@ -193,11 +194,11 @@ func (s *server) board(w http.ResponseWriter, r *http.Request, actor string) err
 			project = p
 		}
 	}
-	open, err := s.store.ListTasks(r.Context(), store.Filter{Project: project.Key, Status: "open", Limit: 500})
+	open, err := session.Workspace.ListTasks(r.Context(), store.Filter{Project: project.Key, Status: "open", Limit: 500})
 	if err != nil {
 		return err
 	}
-	done, err := s.store.ListTasks(r.Context(), store.Filter{Project: project.Key, Status: "done", Recent: true, Limit: 20})
+	done, err := session.Workspace.ListTasks(r.Context(), store.Filter{Project: project.Key, Status: "done", Recent: true, Limit: 20})
 	if err != nil {
 		return err
 	}
@@ -210,18 +211,33 @@ func (s *server) board(w http.ResponseWriter, r *http.Request, actor string) err
 		}
 	}
 	render(w, 200, "board", page{
-		Title: project.Name, Projects: projects, Current: project.Key, Actor: actor,
+		Title: project.Name, Projects: projects, Current: project.Key, Session: session,
 		Data: map[string]any{"Project": project, "Columns": columns, "Priorities": store.Priorities},
 	})
 	return nil
 }
 
-func (s *server) newTask(w http.ResponseWriter, r *http.Request, actor string) error {
+func (s *server) switchWorkspace(w http.ResponseWriter, r *http.Request, _ *store.Session) error {
+	if err := r.ParseForm(); err != nil {
+		return formError(err)
+	}
+	cookie, err := r.Cookie(cookieName)
+	if err != nil {
+		return err
+	}
+	if err := s.store.SwitchWorkspace(r.Context(), cookie.Value, r.PostForm.Get("workspace")); err != nil {
+		return err
+	}
+	redirect(w, r, "/")
+	return nil
+}
+
+func (s *server) newTask(w http.ResponseWriter, r *http.Request, session *store.Session) error {
 	input, err := formInput(r, "project", "title", "body", "priority", "assignee")
 	if err != nil {
 		return err
 	}
-	task, err := s.store.CreateTask(r.Context(), actor, input)
+	task, err := session.Workspace.CreateTask(r.Context(), session.Name, input)
 	if err != nil {
 		return err
 	}
@@ -229,38 +245,38 @@ func (s *server) newTask(w http.ResponseWriter, r *http.Request, actor string) e
 	return nil
 }
 
-func (s *server) updateTask(w http.ResponseWriter, r *http.Request, actor string) error {
+func (s *server) updateTask(w http.ResponseWriter, r *http.Request, session *store.Session) error {
 	input, err := formInput(r, "status", "priority", "assignee", "comment")
 	if err != nil {
 		return err
 	}
-	task, err := s.store.UpdateTask(r.Context(), actor, r.PathValue("ref"), input)
+	task, err := session.Workspace.UpdateTask(r.Context(), session.Name, r.PathValue("ref"), input)
 	if err != nil {
-		return s.taskPage(w, r, actor, err)
+		return s.taskPage(w, r, session, err)
 	}
 	redirect(w, r, "/t/"+task.Ref)
 	return nil
 }
 
 // taskPage shows a task, with the problem from a failed update if there is one.
-func (s *server) taskPage(w http.ResponseWriter, r *http.Request, actor string, problem error) error {
+func (s *server) taskPage(w http.ResponseWriter, r *http.Request, session *store.Session, problem error) error {
 	if problem != nil && !store.IsCallerError(problem) {
 		return problem
 	}
-	task, err := s.store.GetTask(r.Context(), r.PathValue("ref"))
+	task, err := session.Workspace.GetTask(r.Context(), r.PathValue("ref"))
 	if store.IsCallerError(err) {
 		var missing *store.NotFoundError
 		status := http.StatusBadRequest
 		if errors.As(err, &missing) {
 			status = http.StatusNotFound
 		}
-		render(w, status, "notfound", page{Title: "Not found", Actor: actor, Data: err.Error()})
+		render(w, status, "notfound", page{Title: "Not found", Session: session, Data: err.Error()})
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	projects, err := s.store.ListProjects(r.Context())
+	projects, err := session.Workspace.ListProjects(r.Context())
 	if err != nil {
 		return err
 	}
@@ -269,7 +285,7 @@ func (s *server) taskPage(w http.ResponseWriter, r *http.Request, actor string, 
 		status, message = http.StatusBadRequest, problem.Error()
 	}
 	render(w, status, "task", page{
-		Title: task.Ref + " " + task.Title, Projects: projects, Current: task.Project, Actor: actor, Error: message,
+		Title: task.Ref + " " + task.Title, Projects: projects, Current: task.Project, Session: session, Error: message,
 		Data: map[string]any{"Task": task, "Statuses": store.Statuses, "Priorities": store.Priorities},
 	})
 	return nil

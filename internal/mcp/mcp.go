@@ -25,7 +25,7 @@ type tool struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	InputSchema object `json:"inputSchema"`
-	run         func(ctx context.Context, s *store.Store, actor string, args object) (any, error)
+	run         func(ctx context.Context, w *store.Workspace, actor string, args object) (any, error)
 }
 
 func str(description string) object {
@@ -68,8 +68,8 @@ var tools = []tool{
 		Name:        "list_projects",
 		Description: "List projects. Each product has one; its key prefixes task refs (WEM-12).",
 		InputSchema: schema(object{}),
-		run: func(ctx context.Context, s *store.Store, _ string, _ object) (any, error) {
-			projects, err := s.ListProjects(ctx)
+		run: func(ctx context.Context, w *store.Workspace, _ string, _ object) (any, error) {
+			projects, err := w.ListProjects(ctx)
 			return object{"projects": projects}, err
 		},
 	},
@@ -83,7 +83,7 @@ var tools = []tool{
 			"query":    str("Text to find in title or body"),
 			"limit":    object{"type": "number", "description": "Max results, default 100"},
 		}),
-		run: func(ctx context.Context, s *store.Store, _ string, args object) (any, error) {
+		run: func(ctx context.Context, w *store.Workspace, _ string, args object) (any, error) {
 			filter := store.Filter{}
 			filter.Project, _ = args["project"].(string)
 			filter.Status, _ = args["status"].(string)
@@ -92,7 +92,7 @@ var tools = []tool{
 			if limit, ok := args["limit"].(float64); ok {
 				filter.Limit = int(min(max(limit, 1), 500))
 			}
-			tasks, err := s.ListTasks(ctx, filter)
+			tasks, err := w.ListTasks(ctx, filter)
 			return object{"tasks": tasks}, err
 		},
 	},
@@ -100,46 +100,46 @@ var tools = []tool{
 		Name:        "get_task",
 		Description: "Get one task with its comments and change history.",
 		InputSchema: schema(object{"ref": ref}, "ref"),
-		run: func(ctx context.Context, s *store.Store, _ string, args object) (any, error) {
-			return s.GetTask(ctx, refArg(args))
+		run: func(ctx context.Context, w *store.Workspace, _ string, args object) (any, error) {
+			return w.GetTask(ctx, refArg(args))
 		},
 	},
 	{
 		Name:        "create_task",
 		Description: "Create a task. Keep it to one outcome: a title that says what done looks like, a body with the why.",
 		InputSchema: schema(taskFields(object{"project": str("Project key, like WEM")}), "project", "title"),
-		run: func(ctx context.Context, s *store.Store, actor string, args object) (any, error) {
-			return s.CreateTask(ctx, actor, args)
+		run: func(ctx context.Context, w *store.Workspace, actor string, args object) (any, error) {
+			return w.CreateTask(ctx, actor, args)
 		},
 	},
 	{
 		Name:        "update_task",
 		Description: "Change a task's fields. Set status to doing when you start, blocked when stuck. Add a comment to explain the change.",
 		InputSchema: schema(taskFields(object{"ref": ref, "comment": str("")}), "ref"),
-		run: func(ctx context.Context, s *store.Store, actor string, args object) (any, error) {
-			return s.UpdateTask(ctx, actor, refArg(args), args)
+		run: func(ctx context.Context, w *store.Workspace, actor string, args object) (any, error) {
+			return w.UpdateTask(ctx, actor, refArg(args), args)
 		},
 	},
 	{
 		Name:        "add_comment",
 		Description: "Comment on a task: progress, findings, blockers, PR links.",
 		InputSchema: schema(object{"ref": ref, "body": str("")}, "ref", "body"),
-		run: func(ctx context.Context, s *store.Store, actor string, args object) (any, error) {
-			return s.AddComment(ctx, actor, refArg(args), args)
+		run: func(ctx context.Context, w *store.Workspace, actor string, args object) (any, error) {
+			return w.AddComment(ctx, actor, refArg(args), args)
 		},
 	},
 	{
 		Name:        "close_task",
 		Description: "Close a task as done (default) or dropped, with a comment saying what was done or why it was dropped.",
 		InputSchema: schema(object{"ref": ref, "comment": str(""), "status": enum("done", "dropped")}, "ref", "comment"),
-		run: func(ctx context.Context, s *store.Store, actor string, args object) (any, error) {
+		run: func(ctx context.Context, w *store.Workspace, actor string, args object) (any, error) {
 			status, given := args["status"]
 			if !given {
 				status = "done"
 			} else if status != "done" && status != "dropped" {
 				return nil, toolError(`"status" must be done or dropped`)
 			}
-			return s.UpdateTask(ctx, actor, refArg(args), object{"status": status, "comment": args["comment"]})
+			return w.UpdateTask(ctx, actor, refArg(args), object{"status": status, "comment": args["comment"]})
 		},
 	},
 	{
@@ -148,8 +148,8 @@ var tools = []tool{
 		InputSchema: schema(object{
 			"key": str("2-10 letters/digits, like WEM"), "name": str(""), "description": str(""),
 		}, "key", "name"),
-		run: func(ctx context.Context, s *store.Store, _ string, args object) (any, error) {
-			return s.CreateProject(ctx, args)
+		run: func(ctx context.Context, w *store.Workspace, _ string, args object) (any, error) {
+			return w.CreateProject(ctx, args)
 		},
 	},
 }
@@ -181,7 +181,7 @@ func fail(id json.RawMessage, code int, message string) *response {
 }
 
 // Handle answers one JSON-RPC message. The response is nil for notifications, which get none.
-func Handle(ctx context.Context, s *store.Store, version, actor string, message []byte) (any, error) {
+func Handle(ctx context.Context, w *store.Workspace, version, actor string, message []byte) (any, error) {
 	null := json.RawMessage("null")
 	if !json.Valid(message) {
 		return fail(null, -32700, "Parse error: body must be valid JSON"), nil
@@ -236,7 +236,7 @@ func Handle(ctx context.Context, s *store.Store, version, actor string, message 
 		if args == nil {
 			args = object{}
 		}
-		result, err := tools[i].run(ctx, s, actor, args)
+		result, err := tools[i].run(ctx, w, actor, args)
 		if _, isToolError := err.(toolError); isToolError || store.IsCallerError(err) {
 			return reply(object{"content": textContent(err.Error()), "isError": true})
 		}

@@ -36,9 +36,14 @@ button { background: var(--fg); color: var(--bg); border-color: var(--fg); curso
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .error { border: 2px solid var(--accent); padding: 10px; margin-bottom: 16px; }
 ul.log { list-style: none; padding: 0; margin: 0; } ul.log li { border-top: 1px solid var(--line); padding: 10px 0; }
+.switch { position: relative; } .switch summary { cursor: pointer; padding: 10px 2px; white-space: nowrap; }
+.switch form { position: absolute; right: 0; padding: 8px; border: 1px solid var(--line); background: var(--box); }
+.switch button { width: 100%; white-space: nowrap; }
 </style></head>
 <body><header><strong><a href="/" style="text-decoration:none">🤫 Shyup</a></strong>
-<nav>{{range .Projects}}<a href="/?project={{.Key}}"{{if eq .Key $.Current}} aria-current="page"{{end}}>{{.Key}}</a>{{end}}</nav></header>
+<nav>{{range .Projects}}<a href="/?project={{.Key}}"{{if eq .Key $.Current}} aria-current="page"{{end}}>{{.Key}}</a>{{end}}</nav>
+{{with .Session}}{{if .Others}}<details class="switch"><summary>{{.Workspace.Name}}</summary>
+<form method="post" action="/workspace">{{range .Others}}<button name="workspace" value="{{.Slug}}">{{.Name}}</button>{{end}}</form></details>{{end}}{{end}}</header>
 <main>{{template "content" .}}</main></body></html>
 
 {{define "error"}}{{with .Error}}<div class="error" role="alert">{{.}}</div>{{end}}{{end}}

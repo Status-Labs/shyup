@@ -59,6 +59,18 @@ Without email, sign-in links go to the server log (`docker compose logs shyup`),
 
 `GET /healthz` answers when the server is up, `GET /readyz` when it can also reach the database.
 
+## Several teams on one server
+
+You start with one workspace and can ignore the idea until you need a second. Workspaces share nothing: each has its own projects, people and tokens.
+
+```sh
+shyup workspace create acme "Acme Inc"
+shyup user add ada ada@example.com --workspace acme
+shyup token create claude --workspace acme
+```
+
+With more than one, `user`, `token` and `project` need `--workspace`. A token works in one workspace. A person can be in several and switches on the board.
+
 ## Backups
 
 Everything is in Postgres. With Docker Compose:
@@ -76,7 +88,7 @@ docker compose exec -T postgres pg_restore -U shyup -d shyup < shyup-2026-01-31.
 ## Security notes
 
 - Always serve over HTTPS: tokens travel in headers and cookies.
-- Everyone with an account or token can see and change everything. There are no roles yet.
+- Everyone with an account or token can see and change everything in their workspace. There are no roles yet.
 - Lost or leaked token: `shyup token revoke <name>`, then create a new one.
 - Someone leaving: `shyup user remove <name>` signs them out everywhere.
 

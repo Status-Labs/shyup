@@ -44,11 +44,11 @@ A task manager for a company where AI agents do much of the work. Simpler than J
 
 ## Phase 4 — Hosted version
 
-Not started. What it needs, roughly in order:
+What it needs, roughly in order:
 
-- Workspaces: today everyone on a server sees everything. Projects, users and tokens each belong to one, and self-hosted servers have a single one.
-- Sign up without an admin, invite teammates, and manage tokens in the web board.
-- Roles, at least admin and member.
-- Rate limits and per-workspace limits.
-- Billing.
-- Export, so people can leave for a self-hosted server (and the other way round).
+- [x] Workspaces: each has its own projects, tasks, tokens and people. One email can be in several. A self-hosted server has one, called `default`, unless an admin makes more.
+- [ ] Sign up without an admin, invite teammates, and manage tokens in the web board.
+- [ ] Roles, at least admin and member.
+- [ ] Rate limits and per-workspace limits.
+- [ ] Billing.
+- [ ] Export, so people can leave for a self-hosted server (and the other way round).
