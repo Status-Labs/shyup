@@ -30,6 +30,7 @@ Outside contributors can skip this; everything you need is in this repo.
 
 ## Rules
 
+- A workspace never sees another's data. Anything that belongs to one is a method on `store.Workspace` and filters by `w.id`; add it to `TestWorkspacesAreSeparate`.
 - Schema changes: add a new numbered file in `internal/store/migrations/`. Never edit an old one. A release can be rolled back without undoing its migration, so the previous version must still work with the new schema.
 - A new feature reaches every interface that needs it: `internal/store`, then REST, MCP and CLI as it makes sense.
 - Error messages are for humans and agents: say what's wrong and how to fix it.

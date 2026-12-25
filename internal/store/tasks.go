@@ -66,7 +66,7 @@ type TaskDetail struct {
 
 var keyPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]{1,9}$`)
 
-func (s *Store) CreateProject(ctx context.Context, raw any) (Project, error) {
+func (w *Workspace) CreateProject(ctx context.Context, raw any) (Project, error) {
 	var p Project
 	input, err := asInput(raw)
 	if err != nil {
@@ -89,16 +89,16 @@ func (s *Store) CreateProject(ctx context.Context, raw any) (Project, error) {
 		return p, err
 	}
 	p = Project{Key: key, Name: name, Description: or(description, "")}
-	err = s.pool.QueryRow(ctx, "INSERT INTO projects (key, name, description) VALUES ($1, $2, $3) RETURNING created_at",
-		p.Key, p.Name, p.Description).Scan(&p.CreatedAt)
+	err = w.pool.QueryRow(ctx, "INSERT INTO projects (workspace_id, key, name, description) VALUES ($1, $2, $3, $4) RETURNING created_at",
+		w.id, p.Key, p.Name, p.Description).Scan(&p.CreatedAt)
 	if isDuplicate(err) {
 		return p, inputErrorf("Project %s already exists", key)
 	}
 	return p, err
 }
 
-func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
-	rows, _ := s.pool.Query(ctx, "SELECT key, name, description, created_at FROM projects ORDER BY key")
+func (w *Workspace) ListProjects(ctx context.Context) ([]Project, error) {
+	rows, _ := w.pool.Query(ctx, "SELECT key, name, description, created_at FROM projects WHERE workspace_id = $1 ORDER BY key", w.id)
 	return collect(rows, pgx.RowToStructByPos[Project])
 }
 
@@ -125,7 +125,7 @@ type querier interface {
 
 var refPattern = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9]{1,9})-(\d+)$`)
 
-func findTask(ctx context.Context, q querier, ref, lock string) (Task, error) {
+func (w *Workspace) findTask(ctx context.Context, q querier, ref, lock string) (Task, error) {
 	match := refPattern.FindStringSubmatch(strings.TrimSpace(ref))
 	if match == nil {
 		return Task{}, inputErrorf("%q isn't a task ref like WEM-12", ref)
@@ -136,7 +136,8 @@ func findTask(ctx context.Context, q querier, ref, lock string) (Task, error) {
 	if err != nil {
 		return Task{}, missing // too big to be a task number
 	}
-	rows, _ := q.Query(ctx, "SELECT "+taskColumns+" FROM tasks WHERE project = $1 AND number = $2"+lock, project, number)
+	rows, _ := q.Query(ctx, "SELECT "+taskColumns+" FROM tasks WHERE workspace_id = $1 AND project = $2 AND number = $3"+lock,
+		w.id, project, number)
 	task, err := pgx.CollectExactlyOneRow(rows, scanTask)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Task{}, missing
@@ -144,7 +145,7 @@ func findTask(ctx context.Context, q querier, ref, lock string) (Task, error) {
 	return task, err
 }
 
-func (s *Store) CreateTask(ctx context.Context, actor string, raw any) (Task, error) {
+func (w *Workspace) CreateTask(ctx context.Context, actor string, raw any) (Task, error) {
 	input, err := asInput(raw)
 	if err != nil {
 		return Task{}, err
@@ -176,28 +177,28 @@ func (s *Store) CreateTask(ctx context.Context, actor string, raw any) (Task, er
 	}
 
 	var task Task
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
 		var number int64
 		// Updating the project row also makes concurrent creates take turns, so numbers never clash.
-		err := tx.QueryRow(ctx, "UPDATE projects SET next_number = next_number + 1 WHERE key = $1 RETURNING next_number - 1",
-			project).Scan(&number)
+		err := tx.QueryRow(ctx, `UPDATE projects SET next_number = next_number + 1 WHERE workspace_id = $1 AND key = $2
+			RETURNING next_number - 1`, w.id, project).Scan(&number)
 		if err != nil {
 			return err
 		}
-		rows, _ := tx.Query(ctx, `INSERT INTO tasks (project, number, title, body, status, priority, assignee, created_by, closed_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $9::boolean THEN now() END) RETURNING `+taskColumns,
-			project, number, title, or(body, ""), or(status, "todo"), or(priority, "normal"), who, actor, closed(or(status, "")))
+		rows, _ := tx.Query(ctx, `INSERT INTO tasks (workspace_id, project, number, title, body, status, priority, assignee, created_by, closed_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CASE WHEN $10::boolean THEN now() END) RETURNING `+taskColumns,
+			w.id, project, number, title, or(body, ""), or(status, "todo"), or(priority, "normal"), who, actor, closed(or(status, "")))
 		task, err = pgx.CollectExactlyOneRow(rows, scanTask)
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return task, s.noProject(ctx, project)
+		return task, w.noProject(ctx, project)
 	}
 	return task, err
 }
 
-func (s *Store) noProject(ctx context.Context, key string) error {
-	projects, err := s.ListProjects(ctx)
+func (w *Workspace) noProject(ctx context.Context, key string) error {
+	projects, err := w.ListProjects(ctx)
 	if err != nil {
 		return err
 	}
@@ -211,18 +212,18 @@ func (s *Store) noProject(ctx context.Context, key string) error {
 	return inputErrorf("No project %s. Projects: %s", key, strings.Join(keys, ", "))
 }
 
-func (s *Store) GetTask(ctx context.Context, ref string) (TaskDetail, error) {
+func (w *Workspace) GetTask(ctx context.Context, ref string) (TaskDetail, error) {
 	var detail TaskDetail
-	task, err := findTask(ctx, s.pool, ref, "")
+	task, err := w.findTask(ctx, w.pool, ref, "")
 	if err != nil {
 		return detail, err
 	}
 	detail.Task = task
-	rows, _ := s.pool.Query(ctx, "SELECT author, body, created_at FROM comments WHERE task_id = $1 ORDER BY id", task.id)
+	rows, _ := w.pool.Query(ctx, "SELECT author, body, created_at FROM comments WHERE task_id = $1 ORDER BY id", task.id)
 	if detail.Comments, err = collect(rows, pgx.RowToStructByPos[Comment]); err != nil {
 		return detail, err
 	}
-	rows, _ = s.pool.Query(ctx, "SELECT actor, change, created_at FROM events WHERE task_id = $1 ORDER BY id", task.id)
+	rows, _ = w.pool.Query(ctx, "SELECT actor, change, created_at FROM events WHERE task_id = $1 ORDER BY id", task.id)
 	detail.History, err = collect(rows, pgx.RowToStructByPos[Event])
 	return detail, err
 }
@@ -237,14 +238,13 @@ type Filter struct {
 	Recent   bool   // last updated first, instead of highest priority first
 }
 
-func (s *Store) ListTasks(ctx context.Context, f Filter) ([]Task, error) {
+func (w *Workspace) ListTasks(ctx context.Context, f Filter) ([]Task, error) {
 	for field, value := range map[string]string{"project": f.Project, "assignee": f.Assignee, "query": f.Query} {
 		if !storable(value) {
 			return nil, inputErrorf("%q must be valid UTF-8 text without null characters", field)
 		}
 	}
-	var where []string
-	var args []any
+	where, args := []string{"workspace_id = $1"}, []any{w.id}
 	add := func(condition string, value any) {
 		args = append(args, value)
 		where = append(where, strings.ReplaceAll(condition, "?", fmt.Sprintf("$%d", len(args))))
@@ -267,10 +267,7 @@ func (s *Store) ListTasks(ctx context.Context, f Filter) ([]Task, error) {
 	if f.Query != "" {
 		add("(strpos(lower(title), lower(?)) > 0 OR strpos(lower(body), lower(?)) > 0)", f.Query)
 	}
-	sql := "SELECT " + taskColumns + " FROM tasks"
-	if len(where) > 0 {
-		sql += " WHERE " + strings.Join(where, " AND ")
-	}
+	sql := "SELECT " + taskColumns + " FROM tasks WHERE " + strings.Join(where, " AND ")
 	if f.Recent {
 		sql += " ORDER BY updated_at DESC, id DESC"
 	} else {
@@ -280,12 +277,12 @@ func (s *Store) ListTasks(ctx context.Context, f Filter) ([]Task, error) {
 		f.Limit = 100
 	}
 	sql += fmt.Sprintf(" LIMIT %d", min(max(f.Limit, 1), 500))
-	rows, _ := s.pool.Query(ctx, sql, args...)
+	rows, _ := w.pool.Query(ctx, sql, args...)
 	return collect(rows, scanTask)
 }
 
 // UpdateTask changes the given fields and records the change. An optional "comment" is added with it.
-func (s *Store) UpdateTask(ctx context.Context, actor, ref string, raw any) (Task, error) {
+func (w *Workspace) UpdateTask(ctx context.Context, actor, ref string, raw any) (Task, error) {
 	input, err := asInput(raw)
 	if err != nil {
 		return Task{}, err
@@ -319,9 +316,9 @@ func (s *Store) UpdateTask(ctx context.Context, actor, ref string, raw any) (Tas
 	}
 
 	var task Task
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err = pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
 		var err error
-		if task, err = findTask(ctx, tx, ref, " FOR UPDATE"); err != nil {
+		if task, err = w.findTask(ctx, tx, ref, " FOR UPDATE"); err != nil {
 			return err
 		}
 		change := map[string][2]*string{}
@@ -359,13 +356,13 @@ func (s *Store) UpdateTask(ctx context.Context, actor, ref string, raw any) (Tas
 				return err
 			}
 		}
-		task, err = findTask(ctx, tx, ref, "")
+		task, err = w.findTask(ctx, tx, ref, "")
 		return err
 	})
 	return task, err
 }
 
-func (s *Store) AddComment(ctx context.Context, actor, ref string, raw any) (Comment, error) {
+func (w *Workspace) AddComment(ctx context.Context, actor, ref string, raw any) (Comment, error) {
 	var comment Comment
 	input, err := asInput(raw)
 	if err != nil {
@@ -375,8 +372,8 @@ func (s *Store) AddComment(ctx context.Context, actor, ref string, raw any) (Com
 	if err != nil {
 		return comment, err
 	}
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		task, err := findTask(ctx, tx, ref, " FOR UPDATE")
+	err = pgx.BeginFunc(ctx, w.pool, func(tx pgx.Tx) error {
+		task, err := w.findTask(ctx, tx, ref, " FOR UPDATE")
 		if err != nil {
 			return err
 		}

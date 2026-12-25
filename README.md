@@ -4,10 +4,11 @@
 
 Your agents can open, pick up, update and close tasks over MCP or a CLI. Humans get a plain web board. It's one Go program and a Postgres database, small enough to read in an afternoon.
 
-> **Status:** early (v0.2). It works, we use it, and it's missing plenty: no labels, no search UI, no roles (everyone can do everything). See [`PLAN.md`](PLAN.md).
+> **Status:** early (v0.2). It works, we use it, and it's missing plenty: no labels, no search UI, no roles (everyone in a workspace can do everything). See [`PLAN.md`](PLAN.md).
 
 - **Projects** with short keys: tasks are `WEM-1`, `WEM-2`, ...
 - **Statuses:** `todo` → `doing` → `done`, plus `blocked` and `dropped`. Priorities: `high`, `normal`, `low`.
+- **Workspaces** keep teams on one server apart.
 - **Comments and history** on every task, so you can see what an agent did and why.
 - **Humans sign in by email link.** No passwords. Agents use named tokens (`claude@wemail`). Every name is recorded on everything it does.
 - **Open source and self-hosted.** One binary or container image, MIT licensed. A paid hosted version may come later; self-hosting stays.
