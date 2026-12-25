@@ -1,20 +1,19 @@
 [Unit]
 Description=Shyup task manager
-After=network.target
+After=network-online.target
+Wants=network-online.target
 
 [Service]
-User=shyup
-WorkingDirectory=/opt/shyup
-Environment=SHYUP_DB=/var/lib/shyup/shyup.db
-Environment=PORT=4000
-Environment=HOST=127.0.0.1
-EnvironmentFile=-/etc/shyup.env
-ExecStart=/usr/bin/env node src/cli.ts serve
+DynamicUser=true
+# DATABASE_URL, SHYUP_BASE_URL and email settings
+EnvironmentFile=/etc/shyup.env
+Environment=HOST=127.0.0.1 PORT=4000
+ExecStart=/usr/local/bin/shyup serve
 Restart=on-failure
+RestartSec=2
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/shyup
 PrivateTmp=true
 
 [Install]

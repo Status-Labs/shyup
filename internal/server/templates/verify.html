@@ -1,0 +1,5 @@
+{{define "content"}}<div class="box" style="max-width:420px"><h1>Almost in</h1>
+  <form method="post" action="/login/verify">
+    <input type="hidden" name="token" value="{{.Data}}">
+    <button>Sign in to Shyup</button>
+  </form></div>{{end}}

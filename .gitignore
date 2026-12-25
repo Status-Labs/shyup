@@ -1,7 +1,4 @@
-node_modules/
-data/
+bin/
 .worktrees/
-*.db
-*.db-*
 .env
 .claude/

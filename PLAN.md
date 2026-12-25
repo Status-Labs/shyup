@@ -4,7 +4,8 @@ A task manager for a company where AI agents do much of the work. Simpler than J
 
 ## Principles
 
-- One process, one SQLite file, zero runtime dependencies. Easy to read, easy to host, easy to back up.
+- One Go program and one Postgres database, with as few dependencies as we can. Easy to read, easy to host, easy to back up.
+- Open source and self-hostable first. A hosted version is the same code, run by us.
 - Every action is attributed to a named token, and every change is in the history.
 - Agents are first-class: MCP and CLI are as complete as the web board.
 - Grow only when using it shows a real need.
@@ -24,10 +25,11 @@ A task manager for a company where AI agents do much of the work. Simpler than J
 ## Phase 2 — Use it for real
 
 1. [x] Humans sign in to the board with an emailed link (sent through WeMail, or printed to the log). Agents keep tokens.
-2. [ ] Deploy our instance at `shyup.statuslabs.dev` on a small DigitalOcean droplet, sign-in email from a WeMail inbox, then move Status Labs work into it (projects from Weeoh's `software/manifest.yaml`).
-3. [ ] Connect our agents over MCP. They run on Convoy VMs, which get Shyup's URL, token and MCP setup (Convoy PLAN, Stage 1b).
-4. [ ] Nightly SQLite backup (`sqlite3 .backup` or `VACUUM INTO`) to object storage, and a restore test.
-5. [ ] Write down what hurts after two weeks of use; that list drives Phase 3.
+2. [x] Rewrite in Go on Postgres, so it ships as one binary or image, and a hosted version can grow on the same database. `pgx` is the one dependency: Go's standard library has no Postgres driver. SMTP for sign-in email, so self-hosters don't need WeMail.
+3. [ ] Deploy our instance at `shyup.dev`, then move Status Labs work into it (projects from Weeoh's `software/manifest.yaml`).
+4. [ ] Connect our agents over MCP. They run on Convoy VMs, which get Shyup's URL, token and MCP setup (Convoy PLAN, Stage 1b).
+5. [ ] Check our Postgres backups with a test restore.
+6. [ ] Write down what hurts after two weeks of use; that list drives Phase 3.
 
 ## Phase 3 — Likely next (only if Phase 2 shows the need)
 
@@ -39,3 +41,14 @@ A task manager for a company where AI agents do much of the work. Simpler than J
 - Token scopes (read-only, per project).
 - Open mode: a public, read-only board for open source projects, no sign-in needed to view.
 - Sync with GitHub Issues for public repos.
+
+## Phase 4 — Hosted version
+
+Not started. What it needs, roughly in order:
+
+- Workspaces: today everyone on a server sees everything. Projects, users and tokens each belong to one, and self-hosted servers have a single one.
+- Sign up without an admin, invite teammates, and manage tokens in the web board.
+- Roles, at least admin and member.
+- Rate limits and per-workspace limits.
+- Billing.
+- Export, so people can leave for a self-hosted server (and the other way round).

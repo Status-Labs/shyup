@@ -1,10 +1,16 @@
-FROM node:24-slim
-WORKDIR /app
-COPY src ./src
-COPY package.json ./
-ENV SHYUP_DB=/data/shyup.db PORT=4000 HOST=0.0.0.0
-RUN mkdir /data && chown node:node /data
-VOLUME /data
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd cmd
+COPY internal internal
+ARG TARGETOS TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /shyup ./cmd/shyup
+
+# No shell or package manager. Includes CA certificates and runs as a non-root user.
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+COPY --from=build /shyup /shyup
+ENV HOST=0.0.0.0 PORT=4000
 EXPOSE 4000
-USER node
-CMD ["node", "src/cli.ts", "serve"]
+ENTRYPOINT ["/shyup"]
+CMD ["serve"]
