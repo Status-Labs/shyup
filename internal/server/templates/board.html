@@ -1,0 +1,30 @@
+{{define "content"}}
+{{if not .Data}}
+<div class="box"><h1>No projects yet</h1>
+  <p>Create one with <code>shyup project create WEM "WeMail"</code>, or ask your agent to call <code>create_project</code>.</p>
+  <p class="muted">Signed in as {{.Actor}} · <a href="/logout">sign out</a></p></div>
+{{else}}{{with .Data}}
+<h1>{{.Project.Name}}</h1>
+<p class="muted">{{.Project.Description}} Signed in as {{$.Actor}} · <a href="/logout">sign out</a></p>
+<div class="board">
+{{range .Columns}}<section class="column">
+  <h2>{{.Status}} <span class="muted">{{if eq .Status "done"}}recent{{else}}{{len .Tasks}}{{end}}</span></h2>
+  {{range .Tasks}}<a class="card" href="/t/{{.Ref}}"><span class="muted">{{.Ref}}</span>
+    {{if ne .Priority "normal"}}<span class="tag {{.Priority}}">{{.Priority}}</span>{{end}}
+    <div>{{.Title}}</div>{{with .Assignee}}<div class="muted">{{.}}</div>{{end}}</a>
+  {{else}}<p class="muted">Nothing here.</p>{{end}}
+</section>{{end}}
+</div>
+<details class="box" style="margin-top:16px"><summary>New task</summary>
+  <form method="post" action="/new" style="margin-top:12px">
+    <input type="hidden" name="project" value="{{.Project.Key}}">
+    <label>Title <input name="title" required maxlength="200"></label>
+    <label>Details <textarea name="body"></textarea></label>
+    <div class="row">
+      <label>Priority <select name="priority">{{range .Priorities}}<option{{if eq . "normal"}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+      <label>Assignee <input name="assignee" maxlength="64"></label>
+    </div>
+    <button>Create task</button>
+  </form></details>
+{{end}}{{end}}
+{{end}}

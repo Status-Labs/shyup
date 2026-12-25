@@ -1,0 +1,26 @@
+{{define "content"}}{{template "error" .}}{{with .Data}}{{$statuses := .Statuses}}{{$priorities := .Priorities}}{{with .Task}}
+<div class="box">
+  <p class="muted"><a href="/?project={{.Project}}">{{.Project}}</a> / {{.Ref}} · opened by {{.CreatedBy}} {{day .CreatedAt}}</p>
+  <h1>{{.Title}}</h1>
+  <p><span class="tag">{{.Status}}</span> <span class="tag {{.Priority}}">{{.Priority}}</span>
+    {{with .Assignee}}<span class="tag">{{.}}</span>{{else}}<span class="muted">unassigned</span>{{end}}</p>
+  <div class="body">{{with .Body}}{{.}}{{else}}<span class="muted">No details.</span>{{end}}</div>
+</div>
+<div class="box"><h2>Update</h2>
+  <form method="post" action="/t/{{.Ref}}">
+    <div class="row">
+      <label>Status <select name="status">{{$now := .Status}}{{range $statuses}}<option{{if eq . $now}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+      <label>Priority <select name="priority">{{$now := .Priority}}{{range $priorities}}<option{{if eq . $now}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+      <label>Assignee <input name="assignee" value="{{with .Assignee}}{{.}}{{end}}" maxlength="64"></label>
+    </div>
+    <label>Comment <textarea name="comment"></textarea></label>
+    <button>Save</button>
+  </form></div>
+<div class="box"><h2>Comments</h2>{{if .Comments}}<ul class="log">
+  {{range .Comments}}<li><span class="muted">{{minute .CreatedAt}} · {{.Author}}</span><div class="body">{{.Body}}</div></li>{{end}}
+</ul>{{else}}<p class="muted">No comments yet.</p>{{end}}</div>
+<div class="box"><h2>History</h2>{{if .History}}<ul class="log">
+  {{range .History}}<li><span class="muted">{{minute .CreatedAt}} · {{.Actor}}</span>
+    {{range $field, $change := .Change}}<div>{{$field}}: {{orDash (index $change 0)}} → {{orDash (index $change 1)}}</div>{{end}}</li>{{end}}
+</ul>{{else}}<p class="muted">No changes yet.</p>{{end}}</div>
+{{end}}{{end}}{{end}}

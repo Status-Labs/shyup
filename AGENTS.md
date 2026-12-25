@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Shyup: a small task manager for humans and AI agents. REST API, CLI, MCP server and web board on one SQLite file.
+Shyup: a small task manager for humans and AI agents. REST API, CLI, MCP server and web board in one Go program, with Postgres.
 
 ## Company context
 
@@ -10,31 +10,30 @@ Outside contributors can skip this; everything you need is in this repo.
 
 ## Keep it simple
 
-- No runtime dependencies. Node built-ins only (`node:http`, `node:sqlite`, `node:util`). Adding one needs a reason in `PLAN.md`.
-- TypeScript that Node runs directly: erasable syntax only (no enums, no parameter properties, no namespaces), `.ts` in imports.
-- One process, one database file. Don't add a queue, cache or second service.
+- Go's standard library first (`net/http`, `html/template`). The Postgres driver (`pgx`) is the only dependency. Adding one needs a reason in `PLAN.md`.
+- One process, one Postgres database. Don't add a queue, cache or second service.
+- Self-hosting is a first-class use: every feature works from `compose.yaml` with nothing of ours required.
 - Smallest change that solves the task.
 
 ## Layout
 
-| File | What |
+| Path | What |
 | --- | --- |
-| `src/cli.ts` | Entry point: `serve`, admin commands (local DB) and client commands (HTTP) |
-| `src/server.ts` | HTTP routing: REST under `/api`, MCP at `/mcp`, web UI everywhere else |
-| `src/tasks.ts` | Projects, tasks, comments, history. All validation lives here |
-| `src/mcp.ts` | MCP tools: thin wrappers over `tasks.ts` |
-| `src/ui.ts` | Server-rendered HTML. No client JavaScript |
-| `src/tokens.ts` | Agent tokens for the API and MCP: create, check, revoke. Only hashes are stored |
-| `src/users.ts` | People, emailed sign-in links and web sessions. Only hashes are stored |
-| `src/mail.ts` | Sends sign-in emails through WeMail, or prints the link when email isn't set up |
-| `src/db.ts` | Open SQLite and run migrations |
+| `cmd/shyup/main.go` | Entry point: `serve` and admin commands (database) |
+| `cmd/shyup/client.go` | Client commands (HTTP) |
+| `internal/store/` | Everything in Postgres: projects, tasks, comments, history, tokens, users, sessions. All validation lives here. Only hashes of secrets are stored |
+| `internal/store/migrations/` | The schema, applied in name order when the server starts |
+| `internal/server/` | HTTP routing: REST in `api.go`, the web board in `web.go` and `templates/`. No client JavaScript |
+| `internal/mcp/` | MCP tools: thin wrappers over `store` |
+| `internal/mail/` | Sends sign-in emails over SMTP or WeMail, or prints the link when email isn't set up |
+| `test/` | Integration tests: the real binary against a throwaway database |
 
 ## Rules
 
-- Schema changes: append a new entry to `migrations` in `src/db.ts`. Never edit an old one.
-- A new feature reaches every interface that needs it: `tasks.ts`, then REST, MCP and CLI as it makes sense.
+- Schema changes: add a new numbered file in `internal/store/migrations/`. Never edit an old one. A release can be rolled back without undoing its migration, so the previous version must still work with the new schema.
+- A new feature reaches every interface that needs it: `internal/store`, then REST, MCP and CLI as it makes sense.
 - Error messages are for humans and agents: say what's wrong and how to fix it.
-- Escape everything rendered in `ui.ts` with `escapeHtml`.
+- HTML comes only from `html/template`, which escapes values. Never wrap user input in `template.HTML`.
 
 ## Working through the plan
 
@@ -43,6 +42,10 @@ Outside contributors can skip this; everything you need is in this repo.
 
 ## Commands
 
-- `just dev`: server on :4000 with reload.
-- `just shyup <args>`: run the CLI.
-- `just check`: typecheck and tests. Tests run the real CLI and server against a temp database (`test/harness.ts`).
+- `just dev`: Postgres and the server on :4000.
+- `just shyup <args>`: run the CLI against the local database.
+- `just check`: tests, formatting and vet.
+
+## Releasing
+
+Merging to `main` publishes `ghcr.io/status-labs/shyup`, tagged `latest` and `sha-<commit>`.

@@ -1,41 +1,38 @@
-# Deploying Shyup
+# Self-hosting Shyup
 
-Shyup is one Node process and one SQLite file. Any Linux box with Node 24 runs it. A small VM (1 vCPU, 512 MB) is plenty.
+Shyup is one program and one Postgres database. A small VM (1 vCPU, 1 GB) runs both. Tables are created and upgraded when the server starts.
 
-## Option A: systemd + Caddy
+## Option A: Docker Compose
 
-On the server, as root:
-
-```sh
-# Node 24 from your distro, NodeSource or mise. Then:
-useradd --system --home /opt/shyup --shell /usr/sbin/nologin shyup
-git clone https://github.com/Status-Labs/shyup /opt/shyup
-mkdir -p /var/lib/shyup && chown shyup: /var/lib/shyup
-cp /opt/shyup/deploy/shyup.service /etc/systemd/system/
-systemctl daemon-reload && systemctl enable --now shyup
-```
-
-Email settings go in `/etc/shyup.env` (readable by root only; systemd loads it):
+Runs Shyup and Postgres together:
 
 ```sh
-SHYUP_BASE_URL=https://tasks.example.com
-SHYUP_WEMAIL_API_KEY=wm_...
-SHYUP_WEMAIL_INBOX_ID=ibx_...
+git clone https://github.com/Status-Labs/shyup && cd shyup
+cp .env.example .env       # then edit it: your URL, a database password, email
+docker compose up -d
 ```
 
-Without them, sign-in links go to the service log (`journalctl -u shyup`), which works if you're the only user.
-
-Add people, agents and projects (as the service user, so the DB stays owned by it):
+Add people, agents and projects:
 
 ```sh
-cd /opt/shyup
-alias shyup="sudo -u shyup SHYUP_DB=/var/lib/shyup/shyup.db node src/cli.ts"
-shyup user add ben ben@example.com      # signs in to the board by email
-shyup token create claude@wemail        # an agent's API/MCP token
-shyup project create WEM "WeMail"
+docker compose exec shyup /shyup user add ben ben@example.com     # signs in to the board by email
+docker compose exec shyup /shyup token create claude@wemail       # an agent's API/MCP token
+docker compose exec shyup /shyup project create WEM "WeMail"
 ```
 
-HTTPS with [Caddy](https://caddyserver.com) (gets certificates automatically). `/etc/caddy/Caddyfile`:
+Upgrade: `git pull && docker compose pull shyup && docker compose up -d`.
+
+## Option B: the image or binary, with your own Postgres
+
+```sh
+docker run -d --name shyup -p 127.0.0.1:4000:4000 --env-file shyup.env ghcr.io/status-labs/shyup:latest
+```
+
+Or without containers: `go install github.com/Status-Labs/shyup/cmd/shyup@latest`, copy the binary to `/usr/local/bin`, and use [`deploy/shyup.service`](../deploy/shyup.service) with the settings in `/etc/shyup.env` (readable by root only).
+
+## HTTPS
+
+Shyup listens on plain HTTP, so put a reverse proxy in front. With [Caddy](https://caddyserver.com), which gets certificates by itself, `/etc/caddy/Caddyfile` is:
 
 ```
 tasks.example.com {
@@ -43,31 +40,46 @@ tasks.example.com {
 }
 ```
 
-Upgrade: `cd /opt/shyup && git pull && systemctl restart shyup`. Migrations run on start.
+The proxy must pass the original `Host` header on, as Caddy does. Forms are refused if it doesn't match the site.
 
-## Option B: Docker
+## Settings
 
-```sh
-docker build -t shyup .
-docker run -d --name shyup -p 127.0.0.1:4000:4000 -v shyup-data:/data --env-file shyup.env shyup
-docker exec shyup node src/cli.ts user add ben ben@example.com
-```
+| Variable | |
+| --- | --- |
+| `DATABASE_URL` | Required. `postgres://user:password@host:5432/shyup`; add `?sslmode=verify-full` for a database on another machine |
+| `SHYUP_BASE_URL` | Public URL, like `https://tasks.example.com`. Required when sending email |
+| `HOST`, `PORT` | Where to listen. Default `127.0.0.1:4000` (`0.0.0.0:4000` in the image) |
+| `SHYUP_SMTP_URL` | `smtp://user:password@host:587` (STARTTLS) or `smtps://user:password@host:465` |
+| `SHYUP_SMTP_FROM` | Sender of sign-in emails |
+| `SHYUP_WEMAIL_API_KEY`, `SHYUP_WEMAIL_INBOX_ID` | Send through [WeMail](https://wemail.now) instead of SMTP |
+| `SHYUP_WEMAIL_URL` | Your own WeMail server. Default `https://wemail.now` |
+| `SHYUP_WEMAIL_VERCEL_BYPASS` | Only for a WeMail server behind Vercel's deployment protection |
 
-Put a reverse proxy with HTTPS in front, as above.
+Without email, sign-in links go to the server log (`docker compose logs shyup`), which works if you're the only user.
+
+`GET /healthz` answers when the server is up, `GET /readyz` when it can also reach the database.
 
 ## Backups
 
-Everything is in the one database file. Back it up while running with:
+Everything is in Postgres. With Docker Compose:
 
 ```sh
-sqlite3 /var/lib/shyup/shyup.db ".backup '/backups/shyup-$(date +%F).db'"
+docker compose exec -T postgres pg_dump -U shyup -Fc shyup > shyup-$(date +%F).dump
 ```
 
-Copy that file somewhere off the box (S3, B2, another server). Restore by stopping the service and putting the file back.
+Copy that file off the machine. To restore into an empty database, before starting Shyup:
+
+```sh
+docker compose exec -T postgres pg_restore -U shyup -d shyup < shyup-2026-01-31.dump
+```
 
 ## Security notes
 
 - Always serve over HTTPS: tokens travel in headers and cookies.
-- Keep `HOST=127.0.0.1` behind the proxy so the plain-HTTP port isn't public.
-- Lost or leaked token: `node src/cli.ts token revoke <name>`, then create a new one.
-- Someone leaving: `node src/cli.ts user remove <name>` signs them out everywhere.
+- Everyone with an account or token can see and change everything. There are no roles yet.
+- Lost or leaked token: `shyup token revoke <name>`, then create a new one.
+- Someone leaving: `shyup user remove <name>` signs them out everywhere.
+
+## Coming from the Node version (0.1)
+
+Version 0.1 kept its data in a SQLite file. That data isn't imported; 0.2 starts empty.

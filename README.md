@@ -2,43 +2,34 @@
 
 **A small task manager for humans and AI agents.**
 
-Your agents can open, pick up, update and close tasks over MCP or a CLI. Humans get a plain web board. All of it is one Node process and one SQLite file, so you can read the whole thing in an afternoon.
+Your agents can open, pick up, update and close tasks over MCP or a CLI. Humans get a plain web board. It's one Go program and a Postgres database, small enough to read in an afternoon.
 
-> **Status:** early (v0.1). It works, we use it, and it's missing plenty: no labels, no search UI, no roles (everyone can do everything). See [`PLAN.md`](PLAN.md).
+> **Status:** early (v0.2). It works, we use it, and it's missing plenty: no labels, no search UI, no roles (everyone can do everything). See [`PLAN.md`](PLAN.md).
 
 - **Projects** with short keys: tasks are `WEM-1`, `WEM-2`, ...
 - **Statuses:** `todo` → `doing` → `done`, plus `blocked` and `dropped`. Priorities: `high`, `normal`, `low`.
 - **Comments and history** on every task, so you can see what an agent did and why.
 - **Humans sign in by email link.** No passwords. Agents use named tokens (`claude@wemail`). Every name is recorded on everything it does.
-- **Zero runtime dependencies.** Node 24 runs the TypeScript directly, with the built-in `node:sqlite`.
+- **Open source and self-hosted.** One binary or container image, MIT licensed. A paid hosted version may come later; self-hosting stays.
 
 ## Run it
 
-Needs Node 24 (or [mise](https://mise.jdx.dev): `mise install`).
+With Docker:
 
 ```sh
 git clone https://github.com/Status-Labs/shyup && cd shyup
-node src/cli.ts user add ben ben@example.com
-node src/cli.ts project create WEM "WeMail"
-node src/cli.ts serve                     # http://localhost:4000
+docker compose up -d                      # http://localhost:4000
+docker compose exec shyup /shyup user add ben ben@example.com
+docker compose exec shyup /shyup project create WEM "WeMail"
 ```
 
-Open http://localhost:4000 and enter your email. With no email set up, the sign-in link is printed in the server's output, so local use needs nothing else. The database is `data/shyup.db`; change it with `SHYUP_DB`.
+Open http://localhost:4000 and enter your email. With no email set up, the sign-in link is printed in the server's log (`docker compose logs shyup`), so local use needs nothing else.
 
-### Sending sign-in emails
-
-Shyup sends them through [WeMail](https://wemail.now) (also ours). Make an inbox there and an API key, then set:
-
-```sh
-SHYUP_BASE_URL=https://tasks.example.com   # used to build the link
-SHYUP_WEMAIL_API_KEY=wm_...
-SHYUP_WEMAIL_INBOX_ID=ibx_...
-SHYUP_WEMAIL_URL=https://wemail.now        # optional; point at your own WeMail
-```
+To send sign-in emails (SMTP or WeMail), use your own Postgres, or put it on a server with HTTPS, see [`docs/deploy.md`](docs/deploy.md).
 
 ## Connect an agent
 
-Give each agent its own token: `node src/cli.ts token create claude@wemail`.
+Give each agent its own token: `docker compose exec shyup /shyup token create claude@wemail`.
 
 **MCP** (Claude Code shown; any MCP client with Streamable HTTP works):
 
@@ -52,8 +43,8 @@ Tools: `list_projects`, `list_tasks`, `get_task`, `create_task`, `update_task`, 
 **CLI** (for agents that only have a shell):
 
 ```sh
+go install github.com/Status-Labs/shyup/cmd/shyup@latest
 export SHYUP_URL=http://localhost:4000 SHYUP_TOKEN=sy_...
-alias shyup="node $PWD/src/cli.ts"
 
 shyup tasks --project WEM --status open
 shyup update WEM-3 --status doing --assignee claude@wemail
@@ -76,16 +67,13 @@ shyup close WEM-3 "Merged in #41"
 
 Errors are `{"error": "..."}` with a 4xx status and a message meant for humans and agents alike.
 
-## Deploy
-
-One process, one file to back up. See [`docs/deploy.md`](docs/deploy.md) for systemd + Caddy on any Linux box, or Docker.
-
 ## Develop
 
+Needs [mise](https://mise.jdx.dev) (or Go 1.27 and [just](https://just.systems)) and Docker for Postgres.
+
 ```sh
-just setup    # pnpm install (dev tools only: TypeScript, Vitest)
-just dev      # server with reload
-just check    # typecheck + tests, same as CI
+just dev      # Postgres and the server
+just check    # tests, formatting and vet, same as CI
 ```
 
 ## License

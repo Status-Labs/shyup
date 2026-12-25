@@ -1,0 +1,16 @@
+{{define "content"}}<div class="box" style="max-width:420px">
+{{if .Data}}
+  <h1>Check your email</h1>
+  <p>If that address has an account, a sign-in link is on its way. It works once and expires in 15 minutes.</p>
+  <p><a href="/login">Use a different address</a></p>
+{{else}}
+  <h1>Sign in</h1>
+  <p class="muted">We'll email you a link. No password needed.</p>
+  {{template "error" .}}
+  <form method="post" action="/login">
+    <label>Email <input name="email" type="email" autocomplete="email" required></label>
+    <button>Email me a link</button>
+  </form>
+  <p class="muted">No account? Ask an admin to run <code>shyup user add &lt;name&gt; &lt;email&gt;</code>.</p>
+{{end}}
+</div>{{end}}
