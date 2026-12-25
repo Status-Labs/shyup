@@ -2,10 +2,10 @@
 {{if not .Data}}
 <div class="box"><h1>No projects yet</h1>
   <p>Create one with <code>shyup project create WEM "WeMail"</code>, or ask your agent to call <code>create_project</code>.</p>
-  <p class="muted">Signed in as {{.Actor}} · <a href="/logout">sign out</a></p></div>
+  <p class="muted">Signed in as {{.Session.Name}} · <a href="/logout">sign out</a></p></div>
 {{else}}{{with .Data}}
 <h1>{{.Project.Name}}</h1>
-<p class="muted">{{.Project.Description}} Signed in as {{$.Actor}} · <a href="/logout">sign out</a></p>
+<p class="muted">{{.Project.Description}} Signed in as {{$.Session.Name}} · <a href="/logout">sign out</a></p>
 <div class="board">
 {{range .Columns}}<section class="column">
   <h2>{{.Status}} <span class="muted">{{if eq .Status "done"}}recent{{else}}{{len .Tasks}}{{end}}</span></h2>

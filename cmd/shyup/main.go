@@ -25,7 +25,7 @@ const version = "0.2.0"
 
 const help = `shyup: a small task manager for humans and AI agents
 
-Server (needs DATABASE_URL):
+Server (needs DATABASE_URL; with several workspaces, say which with --workspace <slug>):
   shyup serve                         Start the server (PORT, HOST)
   shyup token create <name>           Make a token; <name> is who it acts as, e.g. claude@wemail
   shyup token list
@@ -34,6 +34,8 @@ Server (needs DATABASE_URL):
   shyup user add <name> <email>       Let someone sign in to the web board by email
   shyup user list
   shyup user remove <name>
+  shyup workspace create <slug> <name>  A separate team, with its own projects, people and tokens
+  shyup workspace list
 
 Client (needs SHYUP_URL and SHYUP_TOKEN):
   shyup projects
@@ -64,7 +66,7 @@ type flags map[string]string
 func parse(args []string) (positional []string, given flags, err error) {
 	set := flag.NewFlagSet("shyup", flag.ContinueOnError)
 	set.SetOutput(io.Discard)
-	for _, name := range []string{"project", "status", "assignee", "query", "priority", "title", "body", "comment", "description"} {
+	for _, name := range []string{"project", "status", "assignee", "query", "priority", "title", "body", "comment", "description", "workspace"} {
 		set.String(name, "", "")
 	}
 	set.Bool("dropped", false, "")
@@ -103,13 +105,13 @@ func run(ctx context.Context, args []string) error {
 	case "serve":
 		return serve(ctx)
 	case "token":
-		return admin(ctx, rest, tokenCommand)
+		return admin(ctx, rest, opts, tokenCommand)
 	case "user":
-		return admin(ctx, rest, userCommand)
+		return admin(ctx, rest, opts, userCommand)
 	case "project":
-		return admin(ctx, rest, func(ctx context.Context, s *store.Store, args []string) error {
-			return projectCommand(ctx, s, args, opts)
-		})
+		return admin(ctx, rest, opts, projectCommand)
+	case "workspace":
+		return withStore(ctx, func(db *store.Store) error { return workspaceCommand(ctx, db, rest) })
 	case "version":
 		fmt.Println(version)
 		return nil
@@ -161,16 +163,49 @@ func serve(ctx context.Context) error {
 	return nil
 }
 
-func admin(ctx context.Context, args []string, do func(context.Context, *store.Store, []string) error) error {
+func withStore(ctx context.Context, do func(*store.Store) error) error {
 	db, err := store.Open(ctx, os.Getenv("DATABASE_URL"))
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	return do(ctx, db, args)
+	return do(db)
 }
 
-func tokenCommand(ctx context.Context, db *store.Store, args []string) error {
+// admin runs a command in the workspace named by --workspace, or the only one.
+func admin(ctx context.Context, args []string, opts flags, do func(context.Context, *store.Workspace, []string, flags) error) error {
+	return withStore(ctx, func(db *store.Store) error {
+		workspace, err := db.FindWorkspace(ctx, opts["workspace"])
+		if err != nil {
+			return err
+		}
+		return do(ctx, workspace, args, opts)
+	})
+}
+
+func workspaceCommand(ctx context.Context, db *store.Store, args []string) error {
+	switch action := arg(args, 0); {
+	case action == "create" && len(args) >= 3:
+		w, err := db.CreateWorkspace(ctx, args[1], strings.Join(args[2:], " "))
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Created workspace %s. Add someone: shyup user add <name> <email> --workspace %s\n", w.Slug, w.Slug)
+	case action == "list" && len(args) == 1:
+		workspaces, err := db.ListWorkspaces(ctx)
+		if err != nil {
+			return err
+		}
+		for _, w := range workspaces {
+			fmt.Printf("%-24s %s\n", w.Slug, w.Name)
+		}
+	default:
+		return errors.New("Usage: shyup workspace create <slug> <name> | list")
+	}
+	return nil
+}
+
+func tokenCommand(ctx context.Context, db *store.Workspace, args []string, _ flags) error {
 	switch action := arg(args, 0); {
 	case action == "create" && len(args) == 2:
 		token, err := db.CreateToken(ctx, args[1])
@@ -203,7 +238,7 @@ func tokenCommand(ctx context.Context, db *store.Store, args []string) error {
 	return nil
 }
 
-func userCommand(ctx context.Context, db *store.Store, args []string) error {
+func userCommand(ctx context.Context, db *store.Workspace, args []string, _ flags) error {
 	switch action := arg(args, 0); {
 	case action == "add" && len(args) == 3:
 		user, err := db.AddUser(ctx, args[1], args[2])
@@ -230,7 +265,7 @@ func userCommand(ctx context.Context, db *store.Store, args []string) error {
 	return nil
 }
 
-func projectCommand(ctx context.Context, db *store.Store, args []string, opts flags) error {
+func projectCommand(ctx context.Context, db *store.Workspace, args []string, opts flags) error {
 	if arg(args, 0) != "create" || len(args) < 3 {
 		return errors.New("Usage: shyup project create <KEY> <name> [--description text]")
 	}

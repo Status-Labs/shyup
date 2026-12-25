@@ -33,7 +33,7 @@ func TestAPI(t *testing.T) {
 		equal(t, status, 401)
 		contains(t, body, "Missing or invalid token")
 		_, me := a.api("GET", "/api/me", nil)
-		equal(t, me, object{"name": "tester"})
+		equal(t, me, object{"name": "tester", "workspace": "default"})
 	})
 
 	t.Run("creates, updates, comments on and closes a task", func(t *testing.T) {
